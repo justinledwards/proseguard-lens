@@ -113,3 +113,43 @@ test("scoreTexts keeps order and mixes scores with reasons", async () => {
     globalThis.ProseGuardWasm = previous;
   }
 });
+
+test("the Firefox scripts fallback loads background.js itself, last", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(__dirname, "..", "manifest.json"), "utf8")
+  );
+  assert.equal(manifest.background.service_worker, "src/background.js");
+  const scripts = manifest.background.scripts;
+  assert.equal(scripts[scripts.length - 1], "src/background.js");
+  assert.ok(scripts.indexOf("src/proseguard.js") < scripts.length - 1);
+  assert.ok(scripts.indexOf("src/client.js") < scripts.length - 1);
+});
+
+test("the worker registers its listener in scripts mode (no importScripts)", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const vm = require("node:vm");
+  const listeners = [];
+  const context = {
+    console,
+    fetch: async () => { throw new Error("no network in test"); },
+    chrome: {
+      runtime: {
+        onMessage: {
+          addListener(fn) { listeners.push(fn); },
+        },
+      },
+      storage: { local: { get(_k, cb) { cb({}); }, set(_v, cb) { if (cb) cb(); } } },
+    },
+    AILens: {
+      createPassageLimit() { return { take: () => ({ allowed: 1, limited: 0 }) }; },
+    },
+  };
+  vm.createContext(context);
+  const code = fs.readFileSync(path.join(__dirname, "..", "src", "background.js"), "utf8");
+  vm.runInContext(code, context);
+  assert.equal(listeners.length, 1);
+  assert.equal(typeof listeners[0], "function");
+});

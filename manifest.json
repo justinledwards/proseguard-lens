@@ -53,7 +53,8 @@
       "src/proseguard-wasm-loader.js",
       "src/proseguard.js",
       "src/popup.js",
-      "src/client.js"
+      "src/client.js",
+      "src/background.js"
     ]
   }
 }

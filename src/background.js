@@ -9,7 +9,7 @@ if (typeof importScripts === "function") {
   if (typeof module === "object" && module.exports) {
     module.exports = api;
   }
-  if (typeof importScripts === "function" && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage) {
+  if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage) {
     api.listen(chrome, fetch);
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
