@@ -1,105 +1,71 @@
-# AI Lens
+# ProseGuard Lens
 
-**Copyright Andrew Ragusa 2027.**
+**ProseGuard Lens** is a Firefox extension that scores the passages on the page you have open, locally in your browser with the bundled [ProseGuard-ML](https://huggingface.co/ElderRyan/proseguard) WebAssembly engine. It is a fork of [AI Lens](https://github.com/ajragusa/ai-lense) (by Andrew Ragusa), reworked to drop the network scorer: there is no server, no endpoint to configure, and passage text never leaves your browser.
 
-AI Lens is a Chrome extension that scores the passages on the page you have open. You point it at a model you run. The extension does not ship a model, and it does not call a vendor API on its own.
+A result is a score from human to machine-written, or unmarked. A passage that cannot be scored stays unmarked — it is never shown as a human score of 0.
 
-A result is `score` with `ai` from 0 through 1, or `unavailable`. A failed call stays `unavailable`. It does not become a human score of 0.
+## Install (Firefox)
 
-This repository is released under the MIT License. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Model weights you download stay under their own licenses. The package is marked private so `npm publish` does not upload the extension. The open-source release is this source tree.
+1. Download the zip from the GitHub release (or build one, below), unzip it.
+2. Open `about:debugging`, choose **This Firefox**, then **Load Temporary Add-on…** and pick `manifest.json` in the unzipped folder.
+3. Open the toolbar popup, leave **When to score** on **Manual** (the default), and press **Score this page** on an http or https tab.
 
-## Install the extension
+Temporary add-ons are removed when Firefox restarts. For a permanent install, sign the zip at [addons.mozilla.org](https://addons.mozilla.org/developers/) (`web-ext sign` can do this) and install the signed `.xpi`.
 
-The extension is loaded unpacked. It is not a Chrome Web Store listing.
-
-1. Open `chrome://extensions`.
-2. Turn on Developer mode.
-3. Choose **Load unpacked** and select this directory.
-4. Open the AI Lens popup.
-5. Choose **Your LLM** or **Custom Scorer**.
-6. Leave **When to score** on **Manual**, which is the default, and press **Score this page** on an http or https tab. Choose **Automatic** only when a visible page should be scored on its own. **Off** sends nothing.
-
-Permissions in `manifest.json` are `storage`, `activeTab`, and `scripting`, plus host access to `http://*/*` and `https://*/*`. The content script is registered for those pages. **Manual** sends a page only when you press **Score this page**. **Automatic**, once a URL is saved, scores a visible page, including passages that show up later. **Off** clears the marks and sends nothing. The saved URL and token stay. A tab sends at most 48 passages a minute, and the extension sends at most 120 a minute across every tab. Past that, those passages stay unmarked and the popup reads rate limit.
-
-## Privacy
-
-The passage text is sent to the URL you save. The token goes out only as an `Authorization: Bearer` header. The page does not receive the token. The score request is sent by the extension service worker, so it does not appear in the page's network panel. On `chrome://extensions`, open the AI Lens service worker and use that network panel.
-
-**Trace collector** sits under **Advanced**. Leave it empty and the extension exports nothing. Details are in [SECURITY.md](SECURITY.md).
+Requires Firefox 128 or newer (Manifest V3 background service worker).
 
 ## What you see
 
-In **Automatic**, once a URL is saved, a visible page is scanned on its own, including passages that show up later. Message blocks are collected as well as paragraphs, so a chat is scored in pieces instead of one short line. Each scored passage is highlighted and gets a side chip.
+Each scored passage is highlighted and gets a side chip:
 
 - At 50% and under the chip is green and reads as the human share, so 25% AI is **75% Human**.
 - Above 50% and under 70% it is yellow and reads **AI Assisted**.
 - At 70% and above it is red and reads that share, for example **70% AI**.
-- A Smaug score names the label and the model's confidence: **Human Written 92% confidence**, **AI Assisted 90% confidence**, or **AI Generated 99% confidence**. A Smaug verdict with no confidence number still uses those words, so it does not read 100% Human. The badge uses those words when the page leans one way. A mixed page keeps the share, so 25% AI still reads 75% Human. A page that rounds to 100% human or 100% AI uses the label instead.
 
-A passage with no score stays unmarked. Neighboring passages are joined until a block is about 160 words, and a block stops around 280, so a page of short paragraphs is scored in a few blocks instead of being skipped. The corner badge and the toolbar badge use the same words for the length-weighted average of the text that received a score, and only when that is at least half of the collected text. A couple of paragraphs do not set the badge for the rest of the page. When every passage comes back too short to score, the badge stays and reads **not enough to score**. A spinner sits in that corner, and in the popup, until the reply arrives.
+A confident score also names the lean and the confidence: **Human Written 92% confidence**, **AI Assisted 90% confidence**, or **AI Generated 99% confidence**. The corner badge and toolbar badge use the same words for the length-weighted average of the scored text, and only when that is at least half of the collected text. When every passage is too short to score, the badge reads **not enough to score**.
 
-**Manual** is the default, so a page is sent only when you press **Score this page**. **Automatic** scores a visible page on its own. A hidden tab waits until you open it. The same passage text is not sent twice. **Off** stops both. **Help** in the popup explains the marks, the three settings, and the two endpoint modes.
+Neighboring passages are joined until a block is about 160 words (stopping around 280), so a page of short paragraphs is scored in a few blocks. An article yields `p`, `blockquote`, `li`, and `div` text of at least 40 characters, and skips nav, code, tables, and reference lists. A page with `data-testid="tweetText"` yields those tweets only.
 
-An article yields `p`, `blockquote`, `li`, and `div` text of at least 40 characters, and skips nav, code, tables, and reference lists. A page with `data-testid="tweetText"` yields those tweets only. Marks are drawn in a node outside the article.
+## Privacy
 
-## Models
+Scoring runs entirely in the extension's background worker using the vendored ProseGuard-ML WASM module (679 KiB, SHA-256-verified by its loader before instantiation). Nothing is uploaded: no endpoint, no token, no account. The extension declares no host permissions for scoring.
 
-Four kinds of model work. The first is any chat model you already host. The other three are detectors loaded by the `scorer/` program in this repository. Each has its own install and start command in [docs/deployment.md](docs/deployment.md).
+- **Manual** (default): nothing is scored until you press **Score this page**.
+- **Automatic**: a visible page is scored on its own, including passages that show up later. The same passage is not scored twice. A tab scores at most 48 passages a minute, and the extension at most 120 a minute across every tab; past that, extra passages stay unmarked and the page reads rate limit.
+- **Off**: marks are cleared and nothing is scored.
 
-| Model | Popup mode | What the number is |
-| --- | --- | --- |
-| A chat model on llama.cpp, Ollama, or any OpenAI-compatible URL | **Your LLM** | The model writes `{"ai": ...}` or `{"scores":[...]}` from the prompt |
-| A GGUF causal language model | **Custom Scorer** | Fast-DetectGPT curvature of that model's token probabilities |
-| [mesmertech/mesmer-ai-detector-4b](https://huggingface.co/mesmertech/mesmer-ai-detector-4b) | **Custom Scorer** | The Mesmer document head. `ai` is `1 - p(human)`. Weights are CC BY-NC-SA 4.0 |
-| [abacusai/Smaug-AI-Text-Detector-E4B](https://huggingface.co/abacusai/Smaug-AI-Text-Detector-E4B) | **Custom Scorer** | Sentence labels rolled into one passage score. Weights are Apache License 2.0 |
+**Advanced → Trace collector** sits empty by default and exports nothing. If you set an OpenTelemetry collector URL, timing spans (no passage text) may be POSTed there.
 
-One scorer process loads one of those three detectors. Restart it to switch. The extension can keep a chat URL and a scorer URL at the same time.
+## Genre and sensitivity
 
-- [Deploy a chat model](docs/deployment.md#deploy-a-chat-model) covers llama.cpp's server, Ollama, and any other chat-completions URL.
-- [Deploy a GGUF with curvature](docs/deployment.md#deploy-a-gguf-with-curvature) loads a `.gguf` inside `scorer/`. That is a different process from llama.cpp's chat server, even when both read a GGUF.
-- [Deploy Mesmer 4B](docs/deployment.md#deploy-mesmer-4b).
-- [Deploy Smaug](docs/deployment.md#deploy-smaug).
+Two local calibration presets, in the popup:
 
-## Your LLM
+- **Genre** — domain prior: General/essays (default), Academic, News/journalism, Marketing/SEO/social.
+- **Sensitivity** — Balanced (default), Conservative (fewer false alarms), or Strict audit (tuned to catch lightly edited AI drafts).
 
-**Your LLM** is the default. Set the chat-completions URL. Fill in **Model** only when the server requires a name. llama.cpp's server can leave that field empty when one model is loaded. Ollama requires the name you pulled. Any other OpenAI-compatible chat-completions URL uses the same popup fields.
+Very short passages (under 30 words) are left unmarked rather than guessed.
 
-A page is one chat completion. The passages go out together, and the reply is `{"scores":[...]}` with one number per passage, in the same order. A page longer than 24 passages or about 12,000 characters is split into a few of those requests. If a bulk reply is not a list of that length, those passages are scored one by one. The body is `messages`. `model` is included only when that field is non-empty.
+## Limitations
 
-A direct `{"ai": 0.91}` body still counts, and so do `score` and `probability`. The usual reply is a chat completion whose message content is that JSON. A `<think>` block and a surrounding markdown fence are stripped before the JSON is read. A number outside 0 through 1, a non-JSON body, and any HTTP status outside 2xx stay `unavailable`.
-
-## Custom Scorer
-
-**Custom Scorer** is for a program you run. The score comes from token probabilities or a classifier, which a chat call does not return. Set that program's URL. There is no model field.
-
-One passage sends `{ "text": "<passage>" }`. A page sends `{ "texts": ["<passage>", ...] }` and reads a JSON array of the same replies, in the same order. If that array is missing, the page falls back to one passage per request. The program returns `ai`, `score`, `probability`, or a chat completion whose content is that JSON. `src/score.js` already accepts those replies.
-
-Each mode keeps its own URL, model, and token. Switching modes does not clear the other mode. An endpoint saved by an older build loads into **Your LLM**.
-
-The program in this repository is [`scorer/`](scorer/). How to run it, put HTTPS in front of it, and choose a model is in **[docs/deployment.md](docs/deployment.md)**.
+ProseGuard-ML (Tier 1) is a sub-megabyte statistical engine, and it shows it: on our own held-out samples it was excellent at *not* flagging human text (every genuine excerpt scored low), but it missed some AI-written passages that larger detectors catch. Its vendor-reported OOD numbers are ROC-AUC 0.864 with 39.3% true-positive rate at 1% false-positive rate on modern generators — below the TMR classifier on that split, and well below Pangram-class models. Treat it as a fast, private first pass and a false-positive screen, not ground truth. Scores near the bands (50–70%) are the least certain.
 
 ## Develop
-
-The extension tests use Node's built-in test runner. The Python suite does not download a model. How to run each model is in [docs/deployment.md](docs/deployment.md).
 
 ```bash
 npm install
 npm test
-pip install -r scorer/requirements.txt -r scorer/requirements-dev.txt
-black scorer
-python -m unittest discover -s scorer/tests
 ```
 
-`npm test` runs `node --test`. The suite covers the score record, passage extraction, the popup request, the page marks, and the trace export. Python in `scorer/` is formatted with Black. [AGENTS.md](AGENTS.md) has the commands.
+`npm test` runs `node --test`. The suite stubs the engine (`globalThis.ProseGuardWasm`); it does not download a model. To pack a release zip:
 
-GitHub Actions on [ajragusa/ai-lense](https://github.com/ajragusa/ai-lense) runs the Node tests, `black --check`, and the Python tests on every pull request and every push to `main`. Pushing a `v*` tag publishes a zip of `manifest.json` and `src/` on that GitHub release. The workflow does not deploy the scorer and does not submit the extension to the Chrome Web Store.
+```bash
+zip -r proseguard-lens.zip manifest.json src
+```
 
-`node src/score.js` prints the fixture interpretations. `node src/extract.js fixtures/pages/article.html` prints the passage count and the first passage.
+GitHub Actions (`ci.yml`) runs `npm test` on pushes and pull requests. A `v*` tag publishes a zip of `manifest.json` + `src/` on the GitHub release.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). [docs/plan.md](docs/plan.md) is the historical implementation checklist. The limits that the running scorer uses are in the deployment guide.
+## Credits and licenses
 
-## License
-
-MIT License. Copyright Andrew Ragusa 2027.
-
-The source is MIT. The weights are not in this repository, and their licenses are not MIT. Mesmer 4B is CC BY-NC-SA 4.0. Smaug-AI-Text-Detector-E4B is Apache License 2.0. See [NOTICE](NOTICE).
+- **AI Lens** (original extension, scoring UX, extraction/marks pipeline): Andrew Ragusa, MIT License. Copyright Andrew Ragusa 2027.
+- **ProseGuard-ML** (bundled WASM engine + loader in `src/proseguard-wasm-loader.js`): Ryan Kung / Ryan Institute of Science and Technology (RIST), MIT License — see `proseguard-ML-LICENSE.txt`. Engine paper: *AIDetect: Sub-Megabyte Client-Side AI Text Detection via Hashed Statistical Models, Calibrated Gradient Boosted Trees, and Exact TreeSHAP in WebAssembly* (RIST-CS-AI-2026-03).
+- This fork's own changes: MIT License. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

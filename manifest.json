@@ -1,23 +1,59 @@
 {
   "manifest_version": 3,
-  "name": "AI Lens",
+  "name": "ProseGuard Lens",
   "version": "0.1.0",
-  "description": "Score the page you have open with your own model endpoint.",
-  "permissions": ["storage", "activeTab", "scripting"],
-  "host_permissions": ["http://*/*", "https://*/*"],
+  "description": "Score page passages locally with ProseGuard-ML (WASM). No server, nothing uploaded.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "proseguard-lens@justinledwards.github.io",
+      "strict_min_version": "128.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
+    }
+  },
+  "permissions": [
+    "storage",
+    "activeTab",
+    "scripting"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
   "content_scripts": [
     {
-      "matches": ["http://*/*", "https://*/*"],
-      "js": ["src/extract.js", "src/marks.js", "src/trace.js", "src/content.js"],
-      "css": ["src/overlay.css"],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "src/extract.js",
+        "src/marks.js",
+        "src/trace.js",
+        "src/content.js"
+      ],
+      "css": [
+        "src/overlay.css"
+      ],
       "run_at": "document_idle"
     }
   ],
   "action": {
     "default_popup": "src/popup.html",
-    "default_title": "AI Lens"
+    "default_title": "ProseGuard Lens"
   },
   "background": {
-    "service_worker": "src/background.js"
+    "service_worker": "src/background.js",
+    "scripts": [
+      "src/limit.js",
+      "src/trace.js",
+      "src/marks.js",
+      "src/proseguard-wasm-loader.js",
+      "src/proseguard.js",
+      "src/popup.js",
+      "src/client.js"
+    ]
   }
 }

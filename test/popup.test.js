@@ -8,17 +8,14 @@ const path = require("path");
 const { JSDOM } = require("jsdom");
 const vm = require("node:vm");
 const {
-  buildScoreRequest,
-  buildBulkScoreRequest,
-  buildScorerBulkRequest,
   formatResult,
   showResult,
   bindPopup,
   scoreThisPage,
   readSettings,
+  activeFields,
   autoEnabled,
-  LLM_HELP,
-  SCORER_HELP,
+  PG_HELP,
   SCAN_HELP,
 } = require("../src/popup.js");
 const { handleScoreText, handleScoreTexts, listen: listenWorker } = require("../src/background.js");
@@ -26,79 +23,38 @@ const listenForScore = listenWorker;
 
 const PASSAGE = "The council met on Tuesday.";
 
-test("popup request keeps the token out of the body", () => {
-  const request = buildScoreRequest("http://127.0.0.1:9/v1/chat/completions", "secret-token", PASSAGE, "local");
-  const body = JSON.parse(request.body);
-  assert.equal(request.method, "POST");
-  assert.equal(body.model, "local");
-  assert.equal(body.messages[1].content, PASSAGE);
-  assert.equal(body.messages[0].role, "system");
-  assert.equal(request.headers.authorization, "Bearer secret-token");
-  assert.equal(request.body.includes("secret-token"), false);
-  assert.equal(Object.hasOwn(body, "text"), false);
-});
-
-test("an empty model is left off the chat request", () => {
-  const body = JSON.parse(buildScoreRequest("http://127.0.0.1:9/v1/chat/completions", "", PASSAGE, "").body);
-  assert.equal(Object.hasOwn(body, "model"), false);
-});
-
-test("a missing token adds no authorization header", () => {
-  const request = buildScoreRequest("http://127.0.0.1:9/score", "", PASSAGE);
-  assert.equal(Object.hasOwn(request.headers, "authorization"), false);
-});
-
-test("a bulk chat request lists every passage and keeps the token in the header", () => {
-  const request = buildBulkScoreRequest(
-    "http://127.0.0.1:9/v1/chat/completions",
-    "secret-token",
-    ["First passage here.", "Second passage here."],
-    "local"
-  );
-  const body = JSON.parse(request.body);
-  assert.equal(body.model, "local");
-  assert.match(body.messages[0].content, /\{"scores":\[/);
-  assert.match(body.messages[1].content, /Passage 1:\nFirst passage here\./);
-  assert.match(body.messages[1].content, /Passage 2:\nSecond passage here\./);
-  assert.equal(request.headers.authorization, "Bearer secret-token");
-  assert.equal(request.body.includes("secret-token"), false);
-});
-
-test("custom scorer sends one list and keeps the token in the header", () => {
-  const request = buildScorerBulkRequest(
-    "http://127.0.0.1:9/score",
-    "secret-token",
-    ["First passage here.", "Second passage here."]
-  );
-  const body = JSON.parse(request.body);
-  assert.deepEqual(body, { texts: ["First passage here.", "Second passage here."] });
-  assert.equal(Object.hasOwn(body, "messages"), false);
-  assert.equal(Object.hasOwn(body, "model"), false);
-  assert.equal(request.headers.authorization, "Bearer secret-token");
-  assert.equal(request.body.includes("secret-token"), false);
-});
-
-test("custom scorer sends text and keeps the token in the header", () => {
-  const request = buildScoreRequest("http://127.0.0.1:9/score", "secret-token", PASSAGE, "local", "scorer");
-  const body = JSON.parse(request.body);
-  assert.deepEqual(body, { text: PASSAGE });
-  assert.equal(Object.hasOwn(body, "messages"), false);
-  assert.equal(Object.hasOwn(body, "model"), false);
-  assert.equal(request.headers.authorization, "Bearer secret-token");
-  assert.equal(request.body.includes("secret-token"), false);
-});
-
-test("a saved endpoint from the previous build loads into Your LLM", () => {
+test("legacy endpoint settings are ignored in favour of ProseGuard defaults", () => {
   const settings = readSettings({
     endpoint: "http://127.0.0.1:8080/v1/chat/completions",
     token: "old-token",
     model: "local",
+    mode: "llm",
   });
-  assert.equal(settings.mode, "llm");
-  assert.equal(settings.llmEndpoint, "http://127.0.0.1:8080/v1/chat/completions");
-  assert.equal(settings.llmModel, "local");
-  assert.equal(settings.llmToken, "old-token");
-  assert.equal(settings.scorerEndpoint, "");
+  assert.equal(settings.mode, "proseguard");
+  assert.equal(settings.genreCode, 0);
+  assert.equal(settings.sensitivityCode, 1);
+  assert.equal(Object.hasOwn(settings, "llmEndpoint"), false);
+  assert.equal(Object.hasOwn(settings, "scorerEndpoint"), false);
+  assert.match(PG_HELP, /locally/);
+});
+
+test("genre and sensitivity codes are clamped to their valid ranges", () => {
+  assert.equal(readSettings({ pgGenre: 3 }).genreCode, 3);
+  assert.equal(readSettings({ pgGenre: 4 }).genreCode, 0);
+  assert.equal(readSettings({ pgGenre: -1 }).genreCode, 0);
+  assert.equal(readSettings({ pgGenre: "2" }).genreCode, 2);
+  assert.equal(readSettings({ pgSensitivity: 0 }).sensitivityCode, 0);
+  assert.equal(readSettings({ pgSensitivity: 2 }).sensitivityCode, 2);
+  assert.equal(readSettings({ pgSensitivity: 3 }).sensitivityCode, 1);
+  assert.equal(readSettings({ pgSensitivity: "x" }).sensitivityCode, 1);
+  assert.deepEqual(activeFields(readSettings({ pgGenre: 1, pgSensitivity: 2 })), {
+    mode: "proseguard",
+    genreCode: 1,
+    sensitivityCode: 2,
+    endpoint: "",
+    token: "",
+    model: "",
+  });
 });
 
 test("manual is the default, and a saved automatic choice stays automatic", () => {
@@ -106,17 +62,14 @@ test("manual is the default, and a saved automatic choice stays automatic", () =
   assert.equal(readSettings({ enabled: false }).scanMode, "off");
   assert.equal(readSettings({ autoScan: true }).scanMode, "automatic");
   assert.equal(readSettings({ scanMode: "manual", autoScan: true }).scanMode, "manual");
-  assert.equal(autoEnabled({ endpoint: "http://127.0.0.1:9/score" }), false);
-  assert.equal(autoEnabled({ mode: "llm", llmEndpoint: "http://127.0.0.1:9/score" }), false);
-  assert.equal(autoEnabled({ autoScan: true, mode: "llm", llmEndpoint: "http://127.0.0.1:9/score" }), true);
-  assert.equal(autoEnabled({ scanMode: "automatic", mode: "llm", llmEndpoint: "http://127.0.0.1:9/score" }), true);
-  assert.equal(autoEnabled({ scanMode: "off", mode: "llm", llmEndpoint: "http://127.0.0.1:9/score" }), false);
   assert.equal(autoEnabled({}), false);
-  assert.equal(autoEnabled({ mode: "scorer", scorerEndpoint: "" }), false);
-  assert.equal(autoEnabled({ scanMode: "automatic", mode: "scorer", scorerEndpoint: "http://127.0.0.1:9/score" }), true);
+  assert.equal(autoEnabled({ autoScan: true }), true);
+  assert.equal(autoEnabled({ scanMode: "automatic" }), true);
+  assert.equal(autoEnabled({ scanMode: "manual" }), false);
+  assert.equal(autoEnabled({ scanMode: "off", autoScan: true }), false);
   assert.match(SCAN_HELP.manual, /Score this page/);
   assert.match(SCAN_HELP.automatic, /48 passages/);
-  assert.match(SCAN_HELP.off, /Nothing is sent/);
+  assert.match(SCAN_HELP.off, /Nothing is scored/);
 });
 
 function chooseScan(document, window, mode) {
@@ -126,7 +79,7 @@ function chooseScan(document, window, mode) {
 }
 
 test("the scan control stores off, manual, and automatic", () => {
-  const stored = { mode: "llm", llmEndpoint: "http://llm.example/v1/chat/completions" };
+  const stored = {};
   const dom = popupDom();
   const document = dom.window.document;
   bindPopup(document, memoryChrome(stored));
@@ -148,7 +101,8 @@ test("the scan control stores off, manual, and automatic", () => {
   assert.equal(stored.autoScan, false);
   assert.equal(stored.enabled, true);
   assert.equal(document.getElementById("score-page").disabled, false);
-  assert.equal(stored.llmEndpoint, "http://llm.example/v1/chat/completions");
+  assert.equal(stored.pgGenre, 0);
+  assert.equal(stored.pgSensitivity, 1);
 });
 
 test("a page share sets the toolbar badge for that tab", () => {
@@ -167,27 +121,27 @@ test("a page share sets the toolbar badge for that tab", () => {
   assert.equal(badges[0].text, "AI");
   assert.equal(badges[0].tabId, 4);
   assert.equal(badges[1].color, "#8a6a00");
-  assert.equal(badges[2].title, "AI Lens AI Assisted");
+  assert.equal(badges[2].title, "ProseGuard Lens AI Assisted");
   listener({ type: "page-badge", percent: null }, { tab: { id: 4 } }, () => {});
   assert.equal(badges[3].text, "");
-  assert.equal(badges[5].title, "AI Lens");
+  assert.equal(badges[5].title, "ProseGuard Lens");
   listener({ type: "page-badge", percent: null, reason: "not enough to score" }, { tab: { id: 4 } }, () => {});
   assert.equal(badges[6].text, "");
-  assert.equal(badges[8].title, "AI Lens not enough to score");
+  assert.equal(badges[8].title, "ProseGuard Lens not enough to score");
   listener({ type: "page-badge", percent: null, reason: "rate limit" }, { tab: { id: 4 } }, () => {});
   assert.equal(badges[9].text, "");
-  assert.equal(badges[11].title, "AI Lens rate limit");
+  assert.equal(badges[11].title, "ProseGuard Lens rate limit");
   listener({ type: "page-badge", percent: 0, confidence: 0.92 }, { tab: { id: 4 } }, () => {});
   assert.equal(badges[12].text, "92%");
   assert.equal(badges[13].color, "#1e7a3a");
-  assert.equal(badges[14].title, "AI Lens Human Written 92% confidence");
+  assert.equal(badges[14].title, "ProseGuard Lens Human Written 92% confidence");
   listener({ type: "page-badge", percent: 100, confidence: 0.986 }, { tab: { id: 4 } }, () => {});
   assert.equal(badges[15].text, "99%");
-  assert.equal(badges[17].title, "AI Lens AI Generated 99% confidence");
+  assert.equal(badges[17].title, "ProseGuard Lens AI Generated 99% confidence");
 });
 
 test("the worker tells open pages when the scan mode changes", async () => {
-  const stored = { mode: "llm", llmEndpoint: "http://127.0.0.1:9/score", scanMode: "automatic" };
+  const stored = { scanMode: "automatic" };
   const sent = [];
   let onMessage;
   let onChanged;
@@ -280,10 +234,10 @@ test("the popup explains itself and has no passage box", () => {
   assert.match(about.textContent, /not enough to score/);
   assert.match(about.textContent, /Manual is the default/);
   assert.match(about.textContent, /48 passages a minute/);
-  assert.match(about.textContent, /Authorization: Bearer/);
-  assert.match(about.textContent, /Custom Scorer/);
-  assert.match(about.textContent, /list of passages/);
-  assert.match(about.textContent, /Copyright Andrew Ragusa 2027/);
+  assert.match(about.textContent, /ProseGuard/);
+  assert.equal(html.includes('id="endpoint"'), false);
+  assert.equal(html.includes('id="pg-genre"'), true);
+  assert.match(about.textContent, /Andrew Ragusa/);
   document.getElementById("about-open").click();
   assert.equal(document.getElementById("panel").hidden, true);
   assert.equal(about.hidden, false);
@@ -293,8 +247,8 @@ test("the popup explains itself and has no passage box", () => {
   assert.equal(about.hidden, true);
 });
 
-test("turning AI Lens off stores the mode and does not scan", async () => {
-  const stored = { mode: "llm", llmEndpoint: "http://127.0.0.1:9/score", scanMode: "manual" };
+test("turning ProseGuard Lens off stores the mode and does not scan", async () => {
+  const stored = { scanMode: "manual" };
   const chromeApi = memoryChrome(stored);
   const sent = [];
   chromeApi.tabs = {
@@ -327,7 +281,6 @@ test("turning AI Lens off stores the mode and does not scan", async () => {
   document.getElementById("score-page").click();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(sent.length, 0);
-  assert.equal(stored.llmEndpoint, "http://127.0.0.1:9/score");
 });
 
 function popupDom() {
@@ -349,55 +302,28 @@ function memoryChrome(stored) {
   };
 }
 
-function chooseMode(document, window, mode) {
-  const radio = document.querySelector('input[name="mode"][value="' + mode + '"]');
-  radio.checked = true;
-  radio.dispatchEvent(new window.Event("change", { bubbles: true }));
-}
 
-test("switching modes keeps both URLs", () => {
+test("genre and sensitivity selections persist", () => {
   const stored = {};
   const dom = popupDom();
   const document = dom.window.document;
   bindPopup(document, memoryChrome(stored));
-  document.getElementById("endpoint").value = "http://llm.example/v1/chat/completions";
-  document.getElementById("model").value = "local-model";
-  document.getElementById("token").value = "llm-token";
-  assert.equal(document.getElementById("mode-help").textContent, LLM_HELP);
+  assert.equal(document.getElementById("mode-help").textContent, PG_HELP);
+  const genre = document.getElementById("pg-genre");
+  genre.value = "3";
+  genre.dispatchEvent(new dom.window.Event("change"));
+  const sensitivity = document.getElementById("pg-sensitivity");
+  sensitivity.value = "2";
+  sensitivity.dispatchEvent(new dom.window.Event("change"));
+  assert.equal(stored.pgGenre, 3);
+  assert.equal(stored.pgSensitivity, 2);
 
-  chooseMode(document, dom.window, "scorer");
-  assert.equal(document.getElementById("model-row").hidden, true);
-  assert.equal(document.getElementById("mode-help").textContent, SCORER_HELP);
-  document.getElementById("endpoint").value = "http://scorer.example/score";
-  document.getElementById("token").value = "scorer-token";
-
-  chooseMode(document, dom.window, "llm");
-  assert.equal(document.getElementById("endpoint").value, "http://llm.example/v1/chat/completions");
-  assert.equal(document.getElementById("model").value, "local-model");
-  assert.equal(document.getElementById("token").value, "llm-token");
-  assert.equal(document.getElementById("model-row").hidden, false);
-
-  chooseMode(document, dom.window, "scorer");
-  assert.equal(document.getElementById("endpoint").value, "http://scorer.example/score");
-  assert.equal(document.getElementById("token").value, "scorer-token");
-  assert.equal(stored.llmEndpoint, "http://llm.example/v1/chat/completions");
-  assert.equal(stored.llmModel, "local-model");
-  assert.equal(stored.scorerEndpoint, "http://scorer.example/score");
-  assert.equal(stored.scorerToken, "scorer-token");
+  const dom2 = popupDom();
+  const document2 = dom2.window.document;
+  bindPopup(document2, memoryChrome(stored));
+  assert.equal(document2.getElementById("pg-genre").value, "3");
+  assert.equal(document2.getElementById("pg-sensitivity").value, "2");
 });
-
-async function workerP95(stored) {
-  await handleScoreText(PASSAGE, memoryChrome(stored), fetch);
-  const samples = [];
-  for (let i = 0; i < 20; i++) {
-    const payload = await handleScoreText(PASSAGE, memoryChrome(stored), fetch);
-    samples.push(payload.elapsedMs);
-    assert.equal(payload.result.kind, "score");
-    assert.equal(payload.result.ai, 0.91);
-  }
-  samples.sort((a, b) => a - b);
-  return samples[Math.floor(samples.length * 0.95)];
-}
 
 function pageChrome(ready) {
   const calls = [];
@@ -657,59 +583,55 @@ test("a scan is ignored while AI Lens is off", () => {
   let replied = null;
   const keep = listeners[0]({ type: "scan" }, {}, (response) => { replied = response; });
   assert.equal(keep, undefined);
-  assert.equal(replied.reason, "AI Lens is off");
+  assert.equal(replied.reason, "ProseGuard Lens is off");
   assert.equal(replied.passages, 0);
   assert.equal(messages.some((message) => message.type === "score-passages"), false);
 });
 
 test("a tab stops sending after its passage budget is spent", async () => {
-  const texts = Array.from({ length: 49 }, (_value, index) => "Passage " + index + " is long enough to send.");
-  const bodies = [];
-  const fetchImpl = async (_url, init) => {
-    const body = JSON.parse(init.body);
-    bodies.push(body);
-    return {
-      status: 200,
-      text: async () => JSON.stringify(body.texts.map(() => ({ ai: 0.2 }))),
-    };
+  const pad = " This sentence pads the passage so it is long enough to score locally.";
+  const texts = Array.from({ length: 49 }, (_value, index) => "Passage " + index + pad.repeat(3));
+  let calls = 0;
+  const previous = globalThis.ProseGuardWasm;
+  globalThis.ProseGuardWasm = {
+    async initWasmEngine() {},
+    analyzeArticle() {
+      calls += 1;
+      return { aiPct: 20, confidencePct: 80, verdict: "human_written" };
+    },
   };
   let listener;
   const chromeApi = {
     storage: {
       local: {
-        get(_keys, callback) {
-          callback({
-            mode: "scorer",
-            scorerEndpoint: "http://127.0.0.1:9/score",
-            scorerToken: "secret",
-            scanMode: "manual",
-          });
-        },
+        get(_keys, callback) { callback({ scanMode: "manual" }); },
       },
     },
     runtime: { onMessage: { addListener(fn) { listener = fn; } } },
   };
-  listenForScore(chromeApi, fetchImpl);
-  const first = await new Promise((resolve) => {
-    listener({ type: "score-passages", texts: texts }, { tab: { id: 4 } }, resolve);
-  });
-  assert.equal(first.length, 49);
-  assert.equal(first[47].kind, "score");
-  assert.equal(first[47].ai, 0.2);
-  assert.equal(first[48].reason, "rate limit");
-  assert.equal(bodies.length, 1);
-  assert.equal(bodies[0].texts.length, 48);
-  assert.equal(JSON.stringify(bodies).includes("Passage 48"), false);
-  const second = await new Promise((resolve) => {
-    listener({ type: "score-passages", texts: ["one more passage that should wait"] }, { tab: { id: 4 } }, resolve);
-  });
-  assert.equal(second[0].reason, "rate limit");
-  assert.equal(bodies.length, 1);
-  const other = await new Promise((resolve) => {
-    listener({ type: "score-passages", texts: ["a different tab still has room"] }, { tab: { id: 9 } }, resolve);
-  });
-  assert.equal(other[0].kind, "score");
-  assert.equal(bodies.length, 2);
+  try {
+    listenForScore(chromeApi, async () => { throw new Error("network must not be used"); });
+    const first = await new Promise((resolve) => {
+      listener({ type: "score-passages", texts: texts }, { tab: { id: 4 } }, resolve);
+    });
+    assert.equal(first.length, 49);
+    assert.equal(first[47].kind, "score");
+    assert.equal(first[47].ai, 0.2);
+    assert.equal(first[48].reason, "rate limit");
+    assert.equal(calls, 48);
+    const second = await new Promise((resolve) => {
+      listener({ type: "score-passages", texts: ["one more passage that should wait" + pad.repeat(3)] }, { tab: { id: 4 } }, resolve);
+    });
+    assert.equal(second[0].reason, "rate limit");
+    assert.equal(calls, 48);
+    const other = await new Promise((resolve) => {
+      listener({ type: "score-passages", texts: ["a different tab still has room" + pad.repeat(3)] }, { tab: { id: 9 } }, resolve);
+    });
+    assert.equal(other[0].kind, "score");
+    assert.equal(calls, 49);
+  } finally {
+    globalThis.ProseGuardWasm = previous;
+  }
 });
 
 test("a capped page keeps its score and names the rate limit", async () => {
@@ -878,165 +800,70 @@ test("a handler rejection still answers the page", async () => {
   assert.equal(Object.hasOwn(replied[0], "ai"), false);
 });
 
-test("a rejected page score still answers the popup", async () => {
+test("a rejected local score still answers the popup", async () => {
+  const previous = globalThis.ProseGuardWasm;
+  globalThis.ProseGuardWasm = {
+    async initWasmEngine() {},
+    analyzeArticle() { throw new Error("engine down"); },
+  };
   let listener;
   const chromeApi = {
     storage: {
       local: {
-        get(_keys, callback) {
-          callback({ mode: "llm", llmEndpoint: "http://127.0.0.1:9/score", llmToken: "", llmModel: "" });
-        },
+        get(_keys, callback) { callback({ scanMode: "manual" }); },
       },
     },
     runtime: {
       onMessage: { addListener(fn) { listener = fn; } },
     },
   };
-  listenForScore(chromeApi, () => Promise.reject(new Error("connect ECONNREFUSED")));
-  let replied = null;
-  const keep = listener({ type: "score-passages", texts: ["alpha passage", "beta passage"] }, {}, (results) => {
-    replied = results;
-  });
-  assert.equal(keep, true);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(replied.length, 2);
-  assert.equal(replied[0].kind, "unavailable");
-  assert.equal(replied[1].kind, "unavailable");
-  assert.equal(Object.hasOwn(replied[0], "ai"), false);
-});
-
-test("Your LLM scores a page in one completion and falls back when the list is missing", async () => {
-  let shape = "list";
-  const bodies = [];
-  const server = await listen((req, res) => {
-    let raw = "";
-    req.on("data", (chunk) => { raw += chunk; });
-    req.on("end", () => {
-      bodies.push(raw);
-      let parsed = null;
-      try {
-        parsed = JSON.parse(raw);
-      } catch {
-        parsed = null;
-      }
-      if (parsed && Array.isArray(parsed.texts)) {
-        res.writeHead(200, { "content-type": "application/json" });
-        if (shape === "object") {
-          res.end(JSON.stringify({ ai: 0.5 }));
-          return;
-        }
-        res.end(JSON.stringify(parsed.texts.map((text) => ({
-          ai: String(text).includes("Second") ? 0.9 : 0.2,
-        }))));
-        return;
-      }
-      const count = (raw.match(/Passage \d+:/g) || []).length;
-      res.writeHead(200, { "content-type": "application/json" });
-      if (count > 1 && shape === "list") {
-        const scores = [];
-        for (let i = 0; i < count; i++) scores.push(0.42);
-        if (count === 2) {
-          scores[0] = 0.2;
-          scores[1] = 0.81;
-        }
-        res.end(JSON.stringify({
-          choices: [{ message: { content: JSON.stringify({ scores: scores }) } }],
-        }));
-        return;
-      }
-      if (count > 1) {
-        res.end(JSON.stringify({ ai: 0.5 }));
-        return;
-      }
-      const ai = raw.includes("Second") ? 0.9 : 0.2;
-      res.end(JSON.stringify({ ai: ai }));
-    });
-  });
-  const endpoint = "http://127.0.0.1:" + server.address().port + "/v1/chat/completions";
-  const stored = { mode: "llm", llmEndpoint: endpoint, llmToken: "secret-token", llmModel: "local" };
   try {
-    const scored = await handleScoreTexts(
-      ["First passage here.", "Second passage here."],
-      memoryChrome(stored),
-      fetch
+    listenForScore(chromeApi, async () => { throw new Error("network must not be used"); });
+    const pad = " This sentence pads the passage so it is long enough to score locally.";
+    let replied = null;
+    const keep = listener(
+      { type: "score-passages", texts: ["alpha passage" + pad.repeat(3), "beta passage" + pad.repeat(3)] },
+      {},
+      (results) => { replied = results; }
     );
-    assert.equal(bodies.length, 1);
-    assert.equal(bodies[0].includes("secret-token"), false);
-    assert.equal(scored.results[0].ai, 0.2);
-    assert.equal(scored.results[1].ai, 0.81);
-
-    shape = "one";
-    bodies.length = 0;
-    const again = await handleScoreTexts(
-      ["First passage here.", "Second passage here."],
-      memoryChrome(stored),
-      fetch
-    );
-    assert.equal(bodies.length, 3);
-    assert.equal(again.results[0].ai, 0.2);
-    assert.equal(again.results[1].ai, 0.9);
-
-    bodies.length = 0;
-    const many = [];
-    for (let i = 0; i < 25; i++) many.push("Block " + i + " is long enough to score on its own.");
-    shape = "list";
-    const wide = await handleScoreTexts(many, memoryChrome(stored), fetch);
-    assert.equal(bodies.length, 2);
-    assert.equal(wide.results.length, 25);
-    assert.equal(wide.results[0].ai, 0.42);
-    assert.equal(wide.results[24].kind, "score");
-
-    bodies.length = 0;
-    stored.mode = "scorer";
-    stored.scorerEndpoint = endpoint;
-    stored.scorerToken = "secret-token";
-    shape = "array";
-    const custom = await handleScoreTexts(
-      ["First passage here.", "Second passage here."],
-      memoryChrome(stored),
-      fetch
-    );
-    assert.equal(bodies.length, 1);
-    assert.deepEqual(JSON.parse(bodies[0]).texts, ["First passage here.", "Second passage here."]);
-    assert.equal(bodies[0].includes("secret-token"), false);
-    assert.equal(custom.results[0].ai, 0.2);
-    assert.equal(custom.results[1].ai, 0.9);
-
-    bodies.length = 0;
-    shape = "object";
-    const fell = await handleScoreTexts(
-      ["First passage here.", "Second passage here."],
-      memoryChrome(stored),
-      fetch
-    );
-    assert.equal(bodies.length, 3);
-    assert.equal(JSON.parse(bodies[1]).text, "First passage here.");
-    assert.equal(JSON.parse(bodies[2]).text, "Second passage here.");
-    assert.equal(fell.results[0].ai, 0.2);
-    assert.equal(fell.results[1].ai, 0.9);
+    assert.equal(keep, true);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(replied.length, 2);
+    assert.equal(replied[0].kind, "unavailable");
+    assert.equal(replied[1].kind, "unavailable");
+    assert.equal(Object.hasOwn(replied[0], "ai"), false);
   } finally {
-    server.close();
+    globalThis.ProseGuardWasm = previous;
   }
 });
 
-test("worker p95 against a local mock stays under 50 ms in each mode", async () => {
-  const server = await listen((req, res) => {
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end('{"ai":0.91}');
-  });
-  const endpoint = "http://127.0.0.1:" + server.address().port + "/score";
-  const llmP95 = await workerP95({
-    mode: "llm",
-    llmEndpoint: endpoint,
-    llmToken: "secret-token",
-    llmModel: "",
-  });
-  const scorerP95 = await workerP95({
-    mode: "scorer",
-    scorerEndpoint: endpoint,
-    scorerToken: "secret-token",
-  });
-  assert.ok(llmP95 < 50, "Your LLM worker p95 " + llmP95.toFixed(3) + " ms");
-  assert.ok(scorerP95 < 50, "Custom Scorer worker p95 " + scorerP95.toFixed(3) + " ms");
-  server.close();
+test("the local engine scores a page with no network at all", async () => {
+  const previous = globalThis.ProseGuardWasm;
+  let fetchCalls = 0;
+  globalThis.ProseGuardWasm = {
+    async initWasmEngine() {},
+    analyzeArticle(text) {
+      const aiPct = String(text).includes("Second") ? 81 : 20;
+      return { aiPct: aiPct, confidencePct: 88, verdict: aiPct > 50 ? "ai_generated" : "human_written" };
+    },
+  };
+  const neverFetch = async () => {
+    fetchCalls += 1;
+    throw new Error("network must not be used");
+  };
+  try {
+    const pad = " This sentence pads the passage so it is long enough to score locally.";
+    const scored = await handleScoreTexts(
+      ["First passage here." + pad.repeat(3), "Second passage here." + pad.repeat(3)],
+      memoryChrome({}),
+      neverFetch
+    );
+    assert.equal(fetchCalls, 0);
+    assert.equal(scored.results[0].ai, 0.2);
+    assert.equal(scored.results[1].ai, 0.81);
+    assert.equal(scored.results[0].kind, "score");
+    assert.equal(scored.results[1].confidence, 0.88);
+  } finally {
+    globalThis.ProseGuardWasm = previous;
+  }
 });

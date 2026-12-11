@@ -2,7 +2,7 @@
 <html>
 <head>
   <meta charset="utf-8">
-  <title>AI Lens</title>
+  <title>ProseGuard Lens</title>
   <style>
     :root {
       color-scheme: light;
@@ -143,14 +143,14 @@
       text-transform: uppercase;
       color: #7a7268;
     }
-    input[type="url"], input[type="text"], input[type="password"] {
+    input[type="url"], input[type="text"], input[type="password"], select {
       width: 100%;
       border: 1px solid var(--line);
       background: var(--card);
       border-radius: 10px;
       padding: 8px 10px;
     }
-    input[type="url"]:focus, input[type="text"]:focus, input[type="password"]:focus {
+    input[type="url"]:focus, input[type="text"]:focus, input[type="password"]:focus, select:focus {
       outline: 2px solid #b7e0dc;
       border-color: var(--teal);
     }
@@ -255,7 +255,7 @@
     <div class="brand">
       <span class="lens" aria-hidden="true"><i></i></span>
       <div class="brand-copy">
-        <h1>AI Lens</h1>
+        <h1>ProseGuard Lens</h1>
         <p id="tagline">Scores this page when you ask.</p>
       </div>
     </div>
@@ -264,26 +264,24 @@
     </div>
   </header>
   <main id="panel">
-    <fieldset class="modes">
-      <legend>Mode</legend>
-      <div class="mode-row">
-        <label><input type="radio" name="mode" value="llm" checked><span>Your LLM</span></label>
-        <label><input type="radio" name="mode" value="scorer"><span>Custom Scorer</span></label>
-      </div>
-    </fieldset>
-    <label class="field" for="endpoint">URL</label>
-    <input id="endpoint" type="url" placeholder="http://127.0.0.1:8080/v1/chat/completions" autocomplete="off">
-    <div id="model-row">
-      <label class="field" for="model">Model</label>
-      <input id="model" type="text" placeholder="Only if the server requires a name" autocomplete="off">
-    </div>
-    <label class="field" for="token">Bearer token</label>
-    <input id="token" type="password" autocomplete="off" placeholder="Optional">
+    <p id="mode-help">Scored locally with ProseGuard-ML (WASM) inside the extension. No server, no account, and passage text never leaves this browser.</p>
+    <label class="field" for="pg-genre">Genre</label>
+    <select id="pg-genre">
+      <option value="0">General / essays</option>
+      <option value="1">Academic</option>
+      <option value="2">News / journalism</option>
+      <option value="3">Marketing / SEO / social</option>
+    </select>
+    <label class="field" for="pg-sensitivity">Sensitivity</label>
+    <select id="pg-sensitivity">
+      <option value="0">Conservative (fewer false alarms)</option>
+      <option value="1" selected>Balanced</option>
+      <option value="2">Strict audit (catch light edits)</option>
+    </select>
     <details id="advanced-panel" class="advanced">
       <summary>
         <span class="pref-title">Advanced</span>
       </summary>
-      <p id="mode-help">A page goes out as one chat prompt. The reply is {"scores":[...]}, one number per passage. Use this with llama.cpp, Ollama, or any OpenAI-compatible chat-completions URL.</p>
       <p id="otel-hint">Trace collector. Optional timing spans. Passage text and the token stay out.</p>
       <label class="field" for="otel-endpoint">Trace collector</label>
       <input id="otel-endpoint" type="url" placeholder="http://127.0.0.1:4318" autocomplete="off">
@@ -298,8 +296,8 @@
         <label><input type="radio" name="scan" value="automatic"><span>Automatic</span></label>
       </div>
     </fieldset>
-    <p id="scan-help">Nothing is sent until you press Score this page.</p>
-    <p id="off-note" hidden>AI Lens is off. Pages stay unmarked until you choose Manual or Automatic.</p>
+    <p id="scan-help">Nothing is scored until you press Score this page. Scoring happens locally in your browser.</p>
+    <p id="off-note" hidden>ProseGuard Lens is off. Pages stay unmarked until you choose Manual or Automatic.</p>
     <button id="score-page" class="primary" type="button">Score this page</button>
     <p id="result"></p>
   </main>
@@ -308,7 +306,7 @@
       <button id="about-back" class="text-btn" type="button">Back</button>
       <h2>About</h2>
     </div>
-    <p>AI Lens scores the passages on the page you have open. You point it at a model you run. The number runs from human to machine-written. A failed call stays unmarked. It is never shown as a human score of 0.</p>
+    <p>ProseGuard Lens scores the passages on the page you have open, locally in your browser with the bundled ProseGuard-ML WASM engine. There is no server and no account: passage text never leaves this browser. The number runs from human to machine-written. A passage that cannot be scored stays unmarked. It is never shown as a human score of 0.</p>
     <h3>Reading a mark</h3>
     <ul class="bands">
       <li><i class="swatch green"></i><div><b>75% Human</b><span>50% and under. The chip shows the human share, so 25% AI reads 75% Human.</span></div></li>
@@ -316,23 +314,19 @@
       <li><i class="swatch red"></i><div><b>70% AI</b><span>70% and above. The chip shows that share.</span></div></li>
     </ul>
     <p>The corner badge uses the same words for the length-weighted average. A passage with no score stays out of that average and stays unmarked. When the page does not have enough text to score, the badge stays and reads not enough to score.</p>
-    <p>A Smaug score names the label and the model's confidence. A human passage reads Human Written 92% confidence. An AI passage reads AI Generated 99% confidence. An assisted passage reads AI Assisted 90% confidence. The badge uses those words when the page leans one way. A mixed page keeps the share, so 25% AI still reads 75% Human.</p>
+    <p>A confident score names the lean and the confidence. A human passage reads Human Written 92% confidence. An AI passage reads AI Generated 99% confidence. An assisted passage reads AI Assisted 90% confidence. The badge uses those words when the page leans one way. A mixed page keeps the share, so 25% AI still reads 75% Human.</p>
     <h3>Controls</h3>
-    <p>Manual is the default. Nothing on the page is sent until you press Score this page.</p>
-    <p>Automatic scores a visible page, including passages that show up later. A hidden tab waits until you open it. The same passage text is not sent twice. A tab sends at most 48 passages a minute, and the extension sends at most 120 a minute across every tab. Past that, the extra passages stay unmarked and the page reads rate limit.</p>
-    <p>Off clears the marks and sends nothing. Score this page does nothing while AI Lens is off. The URL and token stay saved.</p>
-    <p>Advanced holds the mode note and the trace collector. The collector is an OpenTelemetry URL, such as http://127.0.0.1:4318. A scan then exports timing spans for the page and the score request. Leave it empty to keep that export off. Collector headers use the form key=value and go only to that URL. Passage text and the token are not included.</p>
-    <h3>Your LLM</h3>
-    <p>Set a chat-completions URL. Fill in Model only when the server requires a name. A page goes out as one chat prompt. The reply is {"scores":[...]}, one number per passage, in the same order. Use this with llama.cpp, Ollama, or any OpenAI-compatible URL.</p>
-    <h3>Custom Scorer</h3>
-    <p>Set the URL of a program you run. There is no model field. A page goes out as one list of passages. The reply is an array, one result per passage. A single passage is sent as {"text": "..."} when that array is missing. Use this when the score comes from token probabilities or a classifier, which a chat call does not return.</p>
-    <h3>Token</h3>
-    <p>The token goes out only as an Authorization: Bearer header. The page does not receive it. Each mode keeps its own URL, model, and token.</p>
-    <p>Copyright Andrew Ragusa 2027. MIT License.</p>
+    <p>Manual is the default. Nothing is scored until you press Score this page.</p>
+    <p>Automatic scores a visible page, including passages that show up later. A hidden tab waits until you open it. The same passage is not scored twice. A tab scores at most 48 passages a minute, and the extension at most 120 a minute across every tab. Past that, the extra passages stay unmarked and the page reads rate limit.</p>
+    <p>Off clears the marks and scores nothing. Score this page does nothing while ProseGuard Lens is off.</p>
+    <p>Advanced holds the optional trace collector. The collector is an OpenTelemetry URL, such as http://127.0.0.1:4318. A scan then exports timing spans for the page and the score request. Leave it empty to keep that export off. Collector headers use the form key=value and go only to that URL. Passage text is not included.</p>
+    <h3>ProseGuard</h3>
+    <p>Scoring uses the bundled ProseGuard-ML engine (a 679 KiB WebAssembly module) running locally in the extension worker. Genre picks a domain calibration preset (general essays, academic, news, or marketing/SEO/social). Sensitivity trades false alarms against recall: Conservative rarely flags human text, Balanced is the default, and Strict audit is tuned to catch lightly edited AI drafts. Very short passages (under 30 words) are left unmarked rather than guessed.</p>
+    <p>Fork of AI Lens by Andrew Ragusa (MIT License). ProseGuard-ML by Ryan Kung / RIST (MIT License); see the AIDetect paper (RIST-CS-AI-2026-03). The WASM loader is vendored in src/proseguard-wasm-loader.js with its license in proseguard-ML-LICENSE.txt.</p>
   </section>
-  <script src="score.js"></script>
   <script src="marks.js"></script>
   <script src="limit.js"></script>
+  <script src="proseguard.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

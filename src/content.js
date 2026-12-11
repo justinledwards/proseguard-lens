@@ -383,7 +383,7 @@
     if (!message) return;
     if (message.type === "scan") {
       if (!extensionOn) {
-        sendResponse({ passages: 0, reason: "AI Lens is off" });
+        sendResponse({ passages: 0, reason: "ProseGuard Lens is off" });
         return;
       }
       const pageSpan = beginSpan("page.score", null, { force: true });
@@ -408,7 +408,7 @@
       const finish = (results) => {
         if (!extensionOn) {
           shipSpans([extractRecord, closeSpan(pageSpan, { result: "off" })]);
-          try { sendResponse({ passages: 0, reason: "AI Lens is off" }); } catch (error) {}
+          try { sendResponse({ passages: 0, reason: "ProseGuard Lens is off" }); } catch (error) {}
           return;
         }
         const rows = Array.isArray(results) ? results : unavailable(passages);

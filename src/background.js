@@ -1,7 +1,7 @@
 "use strict";
 
 if (typeof importScripts === "function") {
-  importScripts("limit.js", "trace.js", "score.js", "popup.js", "client.js", "marks.js");
+  importScripts("limit.js", "trace.js", "marks.js", "proseguard-wasm-loader.js", "proseguard.js", "popup.js", "client.js");
 }
 
 (function (root, factory) {
@@ -92,7 +92,7 @@ if (typeof importScripts === "function") {
     await used(url, {
       method: "POST",
       headers: headers,
-      body: JSON.stringify(api.otlpPayload(records, "ai-lens")),
+      body: JSON.stringify(api.otlpPayload(records, "proseguard-lens")),
     });
   }
 
@@ -119,25 +119,18 @@ if (typeof importScripts === "function") {
     if (chromeApi.action.setTitle) {
       const label = view.label || (reason ? String(reason) : "");
       chromeApi.action.setTitle({
-        title: label ? "AI Lens " + label : "AI Lens",
+        title: label ? "ProseGuard Lens " + label : "ProseGuard Lens",
         tabId: tabId,
       });
     }
   }
 
   const STORED_KEYS = [
-    "mode",
-    "endpoint",
-    "token",
-    "model",
-    "llmEndpoint",
-    "llmModel",
-    "llmToken",
-    "scorerEndpoint",
-    "scorerToken",
     "scanMode",
     "autoScan",
     "enabled",
+    "pgGenre",
+    "pgSensitivity",
   ];
 
   function readStored(chromeApi) {
@@ -204,15 +197,11 @@ if (typeof importScripts === "function") {
       const stored = await readConfig(chromeApi);
       trace.end(storageSpan);
       const result = await lens().scoreText(
-        stored.endpoint,
-        stored.token,
         text,
-        fetchImpl,
-        stored.model,
-        stored.mode,
+        { genreCode: stored.genreCode, sensitivityCode: stored.sensitivityCode },
         trace
       );
-      finished = trace.finish({ mode: stored.mode, result: result && result.kind ? result.kind : "unavailable" });
+      finished = trace.finish({ mode: "proseguard", result: result && result.kind ? result.kind : "unavailable" });
       return { result: result, elapsedMs: performance.now() - started };
     } catch (error) {
       if (!finished) finished = trace.finish({ result: "unavailable" });
@@ -232,17 +221,13 @@ if (typeof importScripts === "function") {
       const stored = await readConfig(chromeApi);
       trace.end(storageSpan);
       const results = await lens().scoreTexts(
-        stored.endpoint,
-        stored.token,
         texts,
-        fetchImpl,
-        stored.model,
-        stored.mode,
+        { genreCode: stored.genreCode, sensitivityCode: stored.sensitivityCode },
         trace
       );
       const api = traceApi();
       const kind = api && typeof api.resultKind === "function" ? api.resultKind(results) : "score";
-      finished = trace.finish({ mode: stored.mode, passage_count: count, result: kind });
+      finished = trace.finish({ mode: "proseguard", passage_count: count, result: kind });
       return { results: results, elapsedMs: performance.now() - started };
     } catch (error) {
       if (!finished) finished = trace.finish({ result: "unavailable" });

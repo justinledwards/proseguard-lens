@@ -1,9 +1,8 @@
 {
-  "name": "ai-lens",
+  "name": "proseguard-lens",
   "version": "0.1.0",
-  "description": "Chrome extension that scores the passages on the page you have open with your own model endpoint.",
+  "description": "Firefox extension that scores page passages locally with ProseGuard-ML (WASM). No server, nothing uploaded.",
   "license": "MIT",
-  "author": "Andrew Ragusa",
   "private": true,
   "scripts": {
     "test": "node --test"

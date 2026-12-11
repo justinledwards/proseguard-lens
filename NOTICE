@@ -1,16 +1,14 @@
-AI Lens
-Copyright Andrew Ragusa 2027
+ProseGuard Lens
+Copyright Andrew Ragusa 2027 (original AI Lens code). MIT License. See LICENSE.
 
-This project is released under the MIT License. See LICENSE.
+This is a Firefox fork of AI Lens, modified to score locally with
+ProseGuard-ML instead of a network endpoint. See README.md.
 
-The source in this repository does not include model weights.
+Vendored third-party component:
+- ProseGuard-ML WASM loader (src/proseguard-wasm-loader.js), by Ryan Kung /
+  Ryan Institute of Science and Technology (RIST). MIT License; see
+  proseguard-ML-LICENSE.txt. Based on the AIDetect paper
+  (RIST-CS-AI-2026-03, rist.edu.rs). The loader embeds the ProseGuard-ML
+  WebAssembly binary (679 KiB) with SHA-256 verification.
 
-- A GGUF you point MODEL_PATH at is covered by that file's own license.
-- mesmertech/mesmer-ai-detector-4b, including mesmer_detector.py, is
-  CC BY-NC-SA 4.0. That license is non-commercial, requires attribution,
-  and is share-alike. It is not the MIT License.
-- abacusai/Smaug-AI-Text-Detector-E4B is Apache License 2.0. Loading it
-  runs the Python files published with that checkpoint (trust_remote_code).
-
-Those terms apply to the weights and to the remote model code. They do not
-replace the MIT License on the files in this repository.
+No other model weights are included in this repository.

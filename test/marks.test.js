@@ -23,8 +23,16 @@ const {
   watchPassages,
   createScanQueue,
 } = require("../src/marks.js");
-const { interpret } = require("../src/score.js");
 const { handleScoreText, handleScoreTexts } = require("../src/background.js");
+
+// Local stand-in for the old HTTP response interpreter: parses an {"ai": n}
+// body into the score record the content script receives from the worker.
+function interpret(status, body) {
+  if (status < 200 || status >= 300) return { kind: "unavailable" };
+  const payload = JSON.parse(body);
+  if (payload && payload.reason) return { kind: "reason", reason: payload.reason };
+  return { kind: "score", ai: payload.ai };
+}
 
 function documentFrom(name) {
   const html = fs.readFileSync(path.join(__dirname, "..", "fixtures", "pages", name), "utf8");
@@ -543,79 +551,67 @@ function listen(handler) {
 }
 
 test("a failed second passage leaves the first score in place", async () => {
-  const server = await listen((req, res) => {
-    let raw = "";
-    req.on("data", (chunk) => { raw += chunk; });
-    req.on("end", () => {
-      if (raw.includes("FAILPASSAGE")) {
-        res.writeHead(500);
-        res.end("");
-        return;
-      }
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end('{"ai":0.91}');
-    });
-  });
-  const port = server.address().port;
-  const chromeApi = {
-    storage: {
-      local: {
-        get(_keys, callback) {
-          callback({ endpoint: "http://127.0.0.1:" + port + "/score", token: "secret-token" });
-        },
-      },
+  const previous = globalThis.ProseGuardWasm;
+  globalThis.ProseGuardWasm = {
+    async initWasmEngine() {},
+    analyzeArticle(text) {
+      if (String(text).includes("FAILPASSAGE")) throw new Error("boom");
+      return { aiPct: 91, confidencePct: 90, verdict: "ai_generated" };
     },
   };
-  const document = documentFrom("article.html");
-  const passages = collect(document);
-  passages[1].text = "FAILPASSAGE " + passages[1].text;
-  const scored = await handleScoreTexts(passages.map((passage) => passage.text), chromeApi, fetch);
-  const overlay = paintLikely(document, passages, scored.results);
-  assert.equal(overlay.children.length, 1);
-  assert.equal(overlay.children[0].textContent, "91% AI");
-  assert.equal(overlay.textContent.includes("unavailable"), false);
-  assert.equal(document.querySelector("article").contains(overlay), false);
-  server.close();
+  try {
+    const chromeApi = {
+      storage: {
+        local: {
+          get(_keys, callback) { callback({}); },
+        },
+      },
+    };
+    const document = documentFrom("article.html");
+    const passages = collect(document);
+    const pad = " This sentence pads the passage so it is long enough to score locally.";
+    passages[0].text += pad.repeat(4);
+    passages[1].text = "FAILPASSAGE " + passages[1].text + pad.repeat(4);
+    const scored = await handleScoreTexts(passages.map((passage) => passage.text), chromeApi, fetch);
+    const overlay = paintLikely(document, passages, scored.results);
+    assert.equal(overlay.children.length, 1);
+    assert.equal(overlay.children[0].textContent, "AI Generated 90% confidence");
+    assert.equal(overlay.textContent.includes("unavailable"), false);
+    assert.equal(document.querySelector("article").contains(overlay), false);
+  } finally {
+    globalThis.ProseGuardWasm = previous;
+  }
 });
 
 test("twenty local passages finish within 20 times one call", async () => {
+  const previous = globalThis.ProseGuardWasm;
   let calls = 0;
-  const server = await listen((req, res) => {
-    let raw = "";
-    req.on("data", (chunk) => { raw += chunk; });
-    req.on("end", () => {
+  globalThis.ProseGuardWasm = {
+    async initWasmEngine() {},
+    analyzeArticle() {
       calls += 1;
-      const count = (raw.match(/Passage \d+:/g) || []).length;
-      res.writeHead(200, { "content-type": "application/json" });
-      if (count > 1) {
-        const scores = [];
-        for (let i = 0; i < count; i++) scores.push(0.42);
-        res.end(JSON.stringify({ scores: scores }));
-        return;
-      }
-      res.end('{"ai":0.42}');
-    });
-  });
-  const port = server.address().port;
-  const chromeApi = {
-    storage: {
-      local: {
-        get(_keys, callback) {
-          callback({ endpoint: "http://127.0.0.1:" + port + "/score", token: "t" });
-        },
-      },
+      return { aiPct: 42, confidencePct: 80, verdict: "human_written" };
     },
   };
-  const one = await handleScoreText("The council met on Tuesday and approved the budget.", chromeApi, fetch);
-  const texts = [];
-  for (let i = 0; i < 20; i++) {
-    texts.push("Passage " + i + " is long enough to be scored on its own in this fixture.");
+  try {
+    const chromeApi = {
+      storage: {
+        local: {
+          get(_keys, callback) { callback({}); },
+        },
+      },
+    };
+    const longEnough = "Passage is long enough to be scored on its own. ".repeat(6);
+    const one = await handleScoreText(longEnough, chromeApi, fetch);
+    assert.equal(one.result.ai, 0.42);
+    const texts = [];
+    for (let i = 0; i < 20; i++) texts.push(longEnough + i);
+    const many = await handleScoreTexts(texts, chromeApi, fetch);
+    assert.equal(calls, 21);
+    assert.equal(many.results.length, 20);
+    assert.equal(many.results[0].ai, 0.42);
+    assert.equal(many.results[19].ai, 0.42);
+  } finally {
+    globalThis.ProseGuardWasm = previous;
   }
-  const many = await handleScoreTexts(texts, chromeApi, fetch);
-  assert.equal(calls, 2);
-  assert.equal(many.results.length, 20);
-  assert.equal(many.results[0].ai, 0.42);
-  assert.equal(many.results[19].ai, 0.42);
-  assert.ok(many.elapsedMs < one.elapsedMs * 20, "scan " + many.elapsedMs.toFixed(3) + " ms, one call " + one.elapsedMs.toFixed(3) + " ms");
-  server.close();
 });

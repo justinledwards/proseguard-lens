@@ -7,7 +7,7 @@
   } else {
     root.AILens = Object.assign(root.AILens || {}, api);
   }
-  if (typeof document !== "undefined" && document.getElementById("endpoint")) {
+  if (typeof document !== "undefined" && document.getElementById("score-page")) {
     const browser = typeof chrome !== "undefined" && chrome.storage && chrome.storage.local
       ? chrome
       : {
@@ -21,88 +21,51 @@
     api.bindPopup(document, browser);
   }
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
-  const LLM = "llm";
-  const SCORER = "scorer";
   const STORAGE_KEYS = [
-    "mode",
-    "endpoint",
-    "token",
-    "model",
-    "llmEndpoint",
-    "llmModel",
-    "llmToken",
-    "scorerEndpoint",
-    "scorerToken",
     "scanMode",
     "autoScan",
     "enabled",
+    "pgGenre",
+    "pgSensitivity",
     "otelEndpoint",
     "otelHeaders",
   ];
 
-  function chatPayload(text, model) {
-    const payload = {
-      messages: [
-        {
-          role: "system",
-          content:
-            'Score whether the passage is machine-written. Reply with only JSON {"ai": <number from 0 through 1>}. 0 is human. 1 is machine-written.',
-        },
-        { role: "user", content: text },
-      ],
-    };
-    if (model) payload.model = model;
-    return payload;
+  function pgLists() {
+    try {
+      if (typeof module === "object" && module.exports) return require("./proseguard.js");
+    } catch (error) {}
+    if (typeof globalThis !== "undefined" && globalThis.ProseGuardLens) {
+      return globalThis.ProseGuardLens;
+    }
+    return null;
   }
 
-  function bulkPayload(texts, model) {
-    const body = texts.map((text, index) => "Passage " + (index + 1) + ":\n" + text).join("\n\n");
-    const payload = {
-      messages: [
-        {
-          role: "system",
-          content:
-            'Score each passage. Reply with only JSON {"scores":[<number from 0 through 1>, ...]} with one number per passage, in the same order. 0 is human. 1 is machine-written.',
-        },
-        { role: "user", content: body },
-      ],
-    };
-    if (model) payload.model = model;
-    return payload;
+  const FALLBACK_GENRES = [
+    { code: 0, label: "General / essays" },
+    { code: 1, label: "Academic" },
+    { code: 2, label: "News / journalism" },
+    { code: 3, label: "Marketing / SEO / social" },
+  ];
+  const FALLBACK_SENSITIVITIES = [
+    { code: 0, label: "Conservative (fewer false alarms)" },
+    { code: 1, label: "Balanced" },
+    { code: 2, label: "Strict audit (catch light edits)" },
+  ];
+  const loaded = pgLists();
+  const GENRES = (loaded && loaded.GENRES) || FALLBACK_GENRES;
+  const SENSITIVITIES = (loaded && loaded.SENSITIVITIES) || FALLBACK_SENSITIVITIES;
+
+  function clampGenre(value) {
+    if (loaded && typeof loaded.clampGenre === "function") return loaded.clampGenre(value);
+    const number = Number(value);
+    return Number.isInteger(number) && number >= 0 && number < GENRES.length ? number : 0;
   }
 
-  function buildBulkScoreRequest(endpoint, token, texts, model) {
-    const headers = { "content-type": "application/json" };
-    if (token) headers.authorization = "Bearer " + token;
-    return {
-      url: endpoint,
-      method: "POST",
-      headers: headers,
-      body: JSON.stringify(bulkPayload(texts, model)),
-    };
-  }
-
-  function buildScorerBulkRequest(endpoint, token, texts) {
-    const headers = { "content-type": "application/json" };
-    if (token) headers.authorization = "Bearer " + token;
-    return {
-      url: endpoint,
-      method: "POST",
-      headers: headers,
-      body: JSON.stringify({ texts: texts }),
-    };
-  }
-
-  function buildScoreRequest(endpoint, token, text, model, mode) {
-    const headers = { "content-type": "application/json" };
-    if (token) headers.authorization = "Bearer " + token;
-    const payload = mode === SCORER ? { text: text } : chatPayload(text, model);
-    return {
-      url: endpoint,
-      method: "POST",
-      headers: headers,
-      body: JSON.stringify(payload),
-    };
+  function clampSensitivity(value) {
+    if (loaded && typeof loaded.clampSensitivity === "function") return loaded.clampSensitivity(value);
+    const number = Number(value);
+    return Number.isInteger(number) && number >= 0 && number < SENSITIVITIES.length ? number : 1;
   }
 
   function scoreLabel(percent, confidence, verdict) {
@@ -135,75 +98,45 @@
 
   function readSettings(stored) {
     const data = stored || {};
-    const scanMode = scanModeOf(data);
-    const fields = data.mode === LLM || data.mode === SCORER
-      ? {
-          mode: data.mode,
-          llmEndpoint: data.llmEndpoint || "",
-          llmModel: data.llmModel || "",
-          llmToken: data.llmToken || "",
-          scorerEndpoint: data.scorerEndpoint || "",
-          scorerToken: data.scorerToken || "",
-        }
-      : {
-          mode: LLM,
-          llmEndpoint: data.endpoint || "",
-          llmModel: data.model || "",
-          llmToken: data.token || "",
-          scorerEndpoint: "",
-          scorerToken: "",
-        };
-    return Object.assign(fields, {
-      scanMode: scanMode,
+    return {
+      mode: "proseguard",
+      genreCode: clampGenre(data.pgGenre),
+      sensitivityCode: clampSensitivity(data.pgSensitivity),
+      scanMode: scanModeOf(data),
       otelEndpoint: data.otelEndpoint || "",
       otelHeaders: data.otelHeaders || "",
-    });
-  }
-
-  function autoEnabled(stored) {
-    const settings = readSettings(stored);
-    if (settings.scanMode !== "automatic") return false;
-    const endpoint = activeFields(settings).endpoint;
-    return Boolean(String(endpoint || "").trim());
+    };
   }
 
   function activeFields(settings) {
-    if (settings.mode === SCORER) {
-      return {
-        endpoint: settings.scorerEndpoint,
-        token: settings.scorerToken,
-        model: "",
-        mode: SCORER,
-      };
-    }
     return {
-      endpoint: settings.llmEndpoint,
-      token: settings.llmToken,
-      model: settings.llmModel,
-      mode: LLM,
+      mode: "proseguard",
+      genreCode: clampGenre(settings.genreCode),
+      sensitivityCode: clampSensitivity(settings.sensitivityCode),
+      endpoint: "",
+      token: "",
+      model: "",
     };
+  }
+
+  function autoEnabled(stored) {
+    return readSettings(stored).scanMode === "automatic";
   }
 
   function toStored(settings) {
     return {
-      mode: settings.mode,
-      llmEndpoint: settings.llmEndpoint,
-      llmModel: settings.llmModel,
-      llmToken: settings.llmToken,
-      scorerEndpoint: settings.scorerEndpoint,
-      scorerToken: settings.scorerToken,
       scanMode: settings.scanMode,
       autoScan: settings.scanMode === "automatic",
       enabled: settings.scanMode !== "off",
+      pgGenre: clampGenre(settings.genreCode),
+      pgSensitivity: clampSensitivity(settings.sensitivityCode),
       otelEndpoint: settings.otelEndpoint || "",
       otelHeaders: settings.otelHeaders || "",
     };
   }
 
-  const LLM_HELP =
-    'A page goes out as one chat prompt. The reply is {"scores":[...]}, one number per passage. Use this with llama.cpp, Ollama, or any OpenAI-compatible chat-completions URL.';
-  const SCORER_HELP =
-    "A page goes out as one list of passages. The reply is an array, one result per passage, and the passages are scored together.";
+  const PG_HELP =
+    "Scored locally with ProseGuard-ML (WASM) inside the extension. No server, no account, and passage text never leaves this browser.";
   const PASSAGE_LIMIT = (function () {
     try {
       if (typeof module === "object" && module.exports) return require("./limit.js").TAB_LIMIT;
@@ -212,9 +145,9 @@
     return 48;
   })();
   const SCAN_HELP = {
-    off: "Pages are left alone. Nothing is sent.",
-    manual: "Nothing is sent until you press Score this page.",
-    automatic: "A visible page is scored on its own. This tab sends at most " + PASSAGE_LIMIT + " passages a minute.",
+    off: "Pages are left alone. Nothing is scored.",
+    manual: "Nothing is scored until you press Score this page. Scoring happens locally in your browser.",
+    automatic: "A visible page is scored on its own, locally. This tab scores at most " + PASSAGE_LIMIT + " passages a minute.",
   };
   const TAGLINE = {
     off: "Off. Pages are left alone.",
@@ -277,11 +210,9 @@
   }
 
   function bindPopup(document, chromeApi) {
-    const endpointInput = document.getElementById("endpoint");
-    const tokenInput = document.getElementById("token");
-    const modelInput = document.getElementById("model");
     const resultNode = document.getElementById("result");
-    const modelRow = document.getElementById("model-row");
+    const genreSelect = document.getElementById("pg-genre");
+    const sensitivitySelect = document.getElementById("pg-sensitivity");
     const helpNode = document.getElementById("mode-help");
     const scanHelp = document.getElementById("scan-help");
     const tagline = document.getElementById("tagline");
@@ -302,14 +233,11 @@
     }
 
     function paint() {
-      const active = activeFields(settings);
       const scanMode = settings.scanMode === "off" || settings.scanMode === "automatic" ? settings.scanMode : "manual";
       settings.scanMode = scanMode;
-      if (endpointInput) endpointInput.value = active.endpoint;
-      if (tokenInput) tokenInput.value = active.token;
-      if (modelInput) modelInput.value = active.model;
-      if (modelRow) modelRow.hidden = settings.mode === SCORER;
-      if (helpNode) helpNode.textContent = settings.mode === SCORER ? SCORER_HELP : LLM_HELP;
+      if (genreSelect) genreSelect.value = String(clampGenre(settings.genreCode));
+      if (sensitivitySelect) sensitivitySelect.value = String(clampSensitivity(settings.sensitivityCode));
+      if (helpNode) helpNode.textContent = PG_HELP;
       if (scanHelp) scanHelp.textContent = SCAN_HELP[scanMode];
       if (tagline) tagline.textContent = TAGLINE[scanMode];
       if (offNote) offNote.hidden = scanMode !== "off";
@@ -318,24 +246,14 @@
       if (otelHeadersInput) otelHeadersInput.value = settings.otelHeaders || "";
       if (advancedPanel && settings.otelEndpoint) advancedPanel.open = true;
       document.body.classList.toggle("is-off", scanMode === "off");
-      document.querySelectorAll('input[name="mode"]').forEach((radio) => {
-        radio.checked = radio.value === settings.mode;
-      });
       document.querySelectorAll('input[name="scan"]').forEach((radio) => {
         radio.checked = radio.value === scanMode;
       });
     }
 
     function capture() {
-      captureTrace();
-      if (settings.mode === SCORER) {
-        settings.scorerEndpoint = endpointInput.value.trim();
-        settings.scorerToken = tokenInput.value;
-        return;
-      }
-      settings.llmEndpoint = endpointInput.value.trim();
-      settings.llmToken = tokenInput.value;
-      settings.llmModel = modelInput ? modelInput.value.trim() : "";
+      if (genreSelect) settings.genreCode = clampGenre(genreSelect.value);
+      if (sensitivitySelect) settings.sensitivityCode = clampSensitivity(sensitivitySelect.value);
     }
 
     function captureTrace() {
@@ -362,16 +280,6 @@
       paint();
     });
 
-    document.querySelectorAll('input[name="mode"]').forEach((radio) => {
-      radio.addEventListener("change", () => {
-        if (!radio.checked) return;
-        capture();
-        settings.mode = radio.value === SCORER ? SCORER : LLM;
-        paint();
-        chromeApi.storage.local.set(toStored(settings));
-      });
-    });
-
     document.querySelectorAll('input[name="scan"]').forEach((radio) => {
       radio.addEventListener("change", () => {
         if (!radio.checked) return;
@@ -382,6 +290,20 @@
       });
     });
 
+    if (genreSelect) {
+      genreSelect.addEventListener("change", () => {
+        settings.genreCode = clampGenre(genreSelect.value);
+        paint();
+        chromeApi.storage.local.set(toStored(settings));
+      });
+    }
+    if (sensitivitySelect) {
+      sensitivitySelect.addEventListener("change", () => {
+        settings.sensitivityCode = clampSensitivity(sensitivitySelect.value);
+        paint();
+        chromeApi.storage.local.set(toStored(settings));
+      });
+    }
     if (otelEndpointInput) otelEndpointInput.addEventListener("change", persistTrace);
     if (otelHeadersInput) otelHeadersInput.addEventListener("change", persistTrace);
 
@@ -417,9 +339,6 @@
   }
 
   return {
-    buildScoreRequest: buildScoreRequest,
-    buildBulkScoreRequest: buildBulkScoreRequest,
-    buildScorerBulkRequest: buildScorerBulkRequest,
     formatResult: formatResult,
     showResult: showResult,
     bindPopup: bindPopup,
@@ -427,8 +346,10 @@
     readSettings: readSettings,
     activeFields: activeFields,
     autoEnabled: autoEnabled,
-    LLM_HELP: LLM_HELP,
-    SCORER_HELP: SCORER_HELP,
+    GENRES: GENRES,
+    SENSITIVITIES: SENSITIVITIES,
+    PG_HELP: PG_HELP,
     SCAN_HELP: SCAN_HELP,
+    TAGLINE: TAGLINE,
   };
 });
